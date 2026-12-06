@@ -1,0 +1,12 @@
+{
+  "framework": null,
+  "buildCommand": "node --check api/frota.mjs",
+  "outputDirectory": "public",
+  "rewrites": [
+    { "source": "/central", "destination": "/central.html" },
+    { "source": "/api/trips", "destination": "/api/frota?op=trips" },
+    { "source": "/api/driver/trip", "destination": "/api/frota?op=driver" },
+    { "source": "/api/gps", "destination": "/api/frota?op=gps" },
+    { "source": "/api/trips/:id/:action(end|path|route)", "destination": "/api/frota?op=:action&id=:id" }
+  ]
+}
