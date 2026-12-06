@@ -57,8 +57,8 @@ android {
         applicationId "app.vercel.previna_semaps.twa"
         minSdkVersion 21
         targetSdkVersion 36
-        versionCode 4
-        versionName "4.0"
+        versionCode 6
+        versionName "5.0"
 
         // The name for the application
         resValue "string", "appName", twaManifest.name

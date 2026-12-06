@@ -10,20 +10,42 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 final class DispatchClient {
-    static final class InvalidLink extends IOException {}
+    static final class RequestError extends IOException {
+        final int status;
+        RequestError(int status) { this.status = status; }
+    }
 
     private DispatchClient() {}
 
-    static JSONObject assignment(String base, String key) throws IOException, JSONException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(base + "/api/driver/assignment").openConnection();
+    static JSONObject login(String base, String vehicle, String password) throws IOException, JSONException {
+        return request(base + "/api/driver/login", null, new JSONObject().put("vehicle", vehicle).put("password", password));
+    }
+
+    static JSONObject assignment(String base, String token) throws IOException, JSONException {
+        return request(base + "/api/driver/assignment", token, null);
+    }
+
+    static void reportFuel(String base, String token, int percent) throws IOException, JSONException {
+        request(base + "/api/driver/fuel", token, new JSONObject().put("percent", percent));
+    }
+
+    private static JSONObject request(String endpoint, String token, JSONObject payload) throws IOException, JSONException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(endpoint).openConnection();
         try {
-            connection.setConnectTimeout(6000);
-            connection.setReadTimeout(6000);
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(8000);
             connection.setInstanceFollowRedirects(false);
-            connection.setRequestProperty("Authorization", "Bearer " + key);
+            if (token != null) connection.setRequestProperty("Authorization", "Bearer " + token);
+            if (payload != null) {
+                connection.setRequestMethod("POST");
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setDoOutput(true);
+                try (java.io.OutputStream output = connection.getOutputStream()) {
+                    output.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            }
             int response = connection.getResponseCode();
-            if (response == 401) throw new InvalidLink();
-            if (response != 200) throw new IOException("Consulta da rota falhou: " + response);
+            if (response != 200) throw new RequestError(response);
             try (InputStream input = connection.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[8192];
                 int size;

@@ -69,7 +69,7 @@ function updateCatalog(catalog) {
   }));
   updateButtons();
 }
-let token, map, markers, trail, planned, timer, selectedTrip;
+let token, map, markers, trail, planned, timer, selectedTrip, baseMap;
 updateFarms();
 el('farmSearch').addEventListener('input', updateFarms);
 el('farmChoice').addEventListener('change', () => updateAreas(true));
@@ -140,7 +140,11 @@ async function api(path, body) {
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) {
+    const error = new Error(result.error || 'A central está indisponível.');
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 function button(label, fn) {
@@ -186,12 +190,18 @@ async function refresh() {
     updateCatalog(catalog);
     el('operations').hidden = false;
     el('newTrip').hidden = false;
-    el('pairDevice').hidden = false;
+    el('vehicleSettings').hidden = false;
+    el('logout').hidden = false;
     if (!map && window.L) {
       map = L.map('map').setView([-20.0871, -46.0399], 11);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 19, attribution: 'Esri, Maxar, Earthstar Geographics'
+      });
+      const streets = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
-      }).addTo(map);
+      });
+      baseMap = satellite.addTo(map);
+      L.control.layers({ 'Satélite': baseMap, 'Ruas': streets }).addTo(map);
       markers = L.layerGroup().addTo(map);
       planned = L.featureGroup().addTo(map);
       trail = L.polyline([], { color: '#17523a', weight: 5 }).addTo(map);
@@ -203,6 +213,21 @@ async function refresh() {
     el('cycleSummary').textContent = cycles.length
       ? `${cycles.length} ciclo(s) completo(s) nesta lista · média de ${minutes(cycles.reduce((a,b) => a + b, 0) / cycles.length)}`
       : 'Nenhum ciclo completo nesta lista.';
+    const fleet = new Map(catalog.vehicles.map(truck => [truck.vehicle, truck]));
+    const addFuel = (row, vehicle) => {
+      const truck = fleet.get(vehicle);
+      const line = document.createElement('p');
+      if (truck?.fuelPercent == null) line.textContent = 'Combustível: sem leitura informada';
+      else {
+        line.textContent = `Combustível informado: ${truck.fuelPercent}% · ${new Date(truck.fuelAt).toLocaleString('pt-BR')}`;
+        if (truck.fuelPercent <= 20) line.classList.add('low-fuel');
+      }
+      row.append(line);
+    };
+    const lowFuel = catalog.vehicles.filter(truck => truck.fuelPercent != null && truck.fuelPercent <= 20);
+    const moving = records.filter(trip => !trip.ended && trip.at && Date.now() - trip.at < 90000 && trip.speed >= 1.4);
+    el('fleetSummary').textContent = `${catalog.vehicles.length} caminhão(ões) · ${moving.length} em movimento · ${lowFuel.length} com combustível baixo`;
+
     const rows = records.map(trip => {
       const row = document.createElement('article');
       const title = document.createElement('strong');
@@ -210,8 +235,17 @@ async function refresh() {
       const description = document.createElement('p');
       const age = Date.now() - trip.at;
       const status = trip.ended ? 'Encerrada' : !trip.at ? 'Aguardando GPS' : age > 90000 ? 'Posição desatualizada' : 'Em acompanhamento';
-      description.textContent = trip.driver + ' · ' + status;
+      const lastStage = trip.events.at(-1)?.stage;
+      const direction = {
+        saida: 'Indo para a fazenda',
+        chegada_frente: 'Na frente de carregamento',
+        carregado: 'Voltando para a usina',
+        chegada_usina: 'Na usina',
+        descarga: 'Descarga concluída'
+      }[lastStage] || 'Aguardando saída';
+      description.textContent = trip.driver + ' · ' + status + (trip.ended ? '' : ' · ' + direction);
       row.append(title, description);
+      if (!trip.ended) addFuel(row, trip.vehicle);
       if (trip.at) {
         const last = document.createElement('p');
         last.textContent = `Último GPS: ${new Date(trip.at).toLocaleString('pt-BR')} · ±${Math.round(trip.accuracy)} m`;
@@ -235,9 +269,13 @@ async function refresh() {
       if (map && (trip.at || trip.hasRoute)) {
         if (!trip.ended && trip.at) {
           const label = document.createElement('span');
-          label.textContent = title.textContent;
-          L.circleMarker([trip.lat, trip.lng], { color: age > 90000 ? '#a55b00' : '#13835c', radius: 8 })
-            .bindTooltip(label).addTo(markers);
+          label.textContent = trip.vehicle + ' · ' + direction;
+          const color = age > 90000 ? '#eab46a' : lastStage === 'carregado' ? '#73b4ff' : '#95dc83';
+          L.circleMarker([trip.lat, trip.lng], { color, fillOpacity: .9, radius: 8 })
+            .bindTooltip(label).on('click', () => {
+              selectedTrip = trip.id;
+              showPath(trip.id, true, trip.hasRoute).catch(showError);
+            }).addTo(markers);
         }
         row.append(button('Ver percurso e rotograma', async () => {
           selectedTrip = trip.id;
@@ -252,24 +290,54 @@ async function refresh() {
       }));
       return row;
     });
-    el('trips').replaceChildren(...rows);
-    if (!rows.length) el('trips').textContent = 'Nenhuma viagem registrada.';
+    const parked = catalog.vehicles.filter(truck => !truck.busy).map(truck => {
+      const row = document.createElement('article');
+      const title = document.createElement('strong');
+      title.textContent = truck.vehicle;
+      const status = document.createElement('p');
+      status.textContent = truck.hasLogin ? 'Disponível para despacho' : 'Disponível · acesso antigo';
+      row.append(title, status);
+      addFuel(row, truck.vehicle);
+      return row;
+    });
+    const active = rows.filter((_, i) => !records[i].ended);
+    const history = rows.filter((_, i) => records[i].ended);
+    el('trips').replaceChildren(...active, ...parked, ...history);
+    if (!rows.length && !parked.length) el('trips').textContent = 'Nenhum caminhão cadastrado.';
     if (selectedTrip) await showPath(selectedTrip, false);
   } finally {
     refreshing = false;
   }
 }
 function showError(error) { el('status').textContent = error.message; }
+function logout() {
+  sessionStorage.removeItem('previna-central-session');
+  window.location.reload();
+}
+el('logout').addEventListener('click', logout);
+async function openDashboard(value) {
+  token = value;
+  await refresh();
+  sessionStorage.setItem('previna-central-session', value);
+  el('login').hidden = true;
+  el('password').value = '';
+  clearInterval(timer);
+  timer = setInterval(() => refresh().catch(error => {
+    if (error.status === 403 || error.status === 401) logout();
+    else showError(error);
+  }), 10000);
+}
+const savedSession = sessionStorage.getItem('previna-central-session');
+if (savedSession) openDashboard(savedSession).catch(() => sessionStorage.removeItem('previna-central-session'));
 el('login').addEventListener('submit', async event => {
   event.preventDefault();
-  token = el('token').value.trim();
+  const submit = el('login').querySelector('button');
+  submit.disabled = true;
   try {
-    await refresh();
-    el('login').hidden = true;
-    el('token').value = '';
-    clearInterval(timer);
-    timer = setInterval(() => refresh().catch(showError), 10000);
+    const result = await api('login', { email: el('email').value, password: el('password').value });
+    await openDashboard(result.token);
   } catch (error) { showError(error); }
+  finally { submit.disabled = false; }
 });
 el('saveFarmRoute').addEventListener('click', async () => {
   const farmKey = el('farmArea').value;
@@ -304,14 +372,17 @@ el('newTrip').addEventListener('submit', async event => {
 
 el('pairDevice').addEventListener('submit', async event => {
   event.preventDefault();
-  if (!confirm('Gerar um código substitui o vínculo anterior deste veículo. Continuar?')) return;
+  const data = Object.fromEntries(new FormData(event.target));
+  if (el('truckChoice').options.length > 1 &&
+      [...el('truckChoice').options].some(option => option.value === data.vehicle.trim().toUpperCase()) &&
+      !confirm('Substituir a senha deste caminhão? O motorista deverá entrar de novo.')) return;
   const submit = event.target.querySelector('button');
   submit.disabled = true;
   try {
-    const pair = await api('devices', Object.fromEntries(new FormData(event.target)));
-    updateCatalog(await api('catalog'));
-    el('pairCode').textContent = 'Código de vínculo para ' + pair.vehicle + ': ' + pair.code;
+    const device = await api('devices', data);
+    el('pairCode').textContent = 'Acesso salvo. Login no APK: ' + device.vehicle;
     event.target.reset();
+    await refresh();
   } catch (error) { showError(error); }
   finally { submit.disabled = false; }
 });

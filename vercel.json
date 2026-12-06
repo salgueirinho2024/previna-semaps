@@ -4,6 +4,9 @@
   "outputDirectory": "public",
   "rewrites": [
     { "source": "/central", "destination": "/central.html" },
+    { "source": "/api/login", "destination": "/api/frota?op=login" },
+    { "source": "/api/driver/login", "destination": "/api/frota?op=driverLogin" },
+    { "source": "/api/driver/fuel", "destination": "/api/frota?op=fuel" },
     { "source": "/api/catalog", "destination": "/api/frota?op=catalog" },
     { "source": "/api/farm-routes", "destination": "/api/frota?op=farmRoutes" },
     { "source": "/api/devices", "destination": "/api/frota?op=devices" },

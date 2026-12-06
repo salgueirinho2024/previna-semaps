@@ -1,5 +1,6 @@
-import { randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { randomBytes, createHash, createHmac, timingSafeEqual, scrypt } from 'node:crypto';
 import pg from 'pg';
+import { promisify } from 'node:util';
 import '../public/fazendas.js';
 
 const farmKey = farm => [farm.codigo, farm.lat, farm.lng].join(':');
@@ -15,6 +16,35 @@ const db = process.env.DATABASE_URL ? new pg.Pool({
   idleTimeoutMillis: 10000
 }) : null;
 db?.on('error', error => console.error('Conexão da central:', error.code || error.name));
+const derivePassword = promisify(scrypt);
+const equal = (a, b) => timingSafeEqual(Buffer.from(hash(a), 'hex'), Buffer.from(hash(b), 'hex'));
+const adminEmail = (process.env.CENTRAL_EMAIL || '').trim().toLowerCase();
+const adminPassword = process.env.CENTRAL_PASSWORD || '';
+const signature = payload => createHmac('sha256', secret).update('central-session:' + payload).digest('base64url');
+function adminSession() {
+  const payload = String(Date.now() + 8 * 3600000) + '.' + randomBytes(16).toString('hex');
+  return payload + '.' + signature(payload);
+}
+function validSession(value) {
+  const parts = /^(\d{13})\.([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/.exec(value);
+  return parts && Number(parts[1]) > Date.now() && equal(signature(parts[1] + '.' + parts[2]), parts[3]);
+}
+const deviceCode = nonce => createHmac('sha256', secret).update('device:' + nonce).digest().subarray(0, 24).toString('base64url');
+
+async function passwordHash(password, salt = randomBytes(16).toString('hex')) {
+  const key = await derivePassword(password, salt, 64);
+  return salt + ':' + key.toString('hex');
+}
+async function allowLogin(scope) {
+  const { rows } = await db.query(`
+    INSERT INTO previna_frota.login_limits(scope,attempts,reset_at)
+    VALUES ($1,1,now()+interval '15 minutes')
+    ON CONFLICT(scope) DO UPDATE SET
+      attempts=CASE WHEN previna_frota.login_limits.reset_at<=now() THEN 1 ELSE previna_frota.login_limits.attempts+1 END,
+      reset_at=CASE WHEN previna_frota.login_limits.reset_at<=now() THEN excluded.reset_at ELSE previna_frota.login_limits.reset_at END
+    RETURNING attempts`, [scope]);
+  return rows[0].attempts <= 12;
+}
 const stages = ['saida', 'chegada_frente', 'carregado', 'chegada_usina', 'descarga'];
 function validPoint(p, started, now) {
   return p && typeof p.id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(p.id) &&
@@ -99,19 +129,58 @@ export default async function handler(req, res) {
   const op = req.query?.op ?? url.searchParams.get('op');
   const id = Number(req.query?.id ?? url.searchParams.get('id'));
   const bearer = /^Bearer ([^\s]{1,256})$/.exec(req.headers.authorization || '')?.[1];
-  if (!bearer) return send(res, 401, { error: 'Informe a credencial.' });
+  if (!bearer && op !== 'login' && op !== 'driverLogin') return send(res, 401, { error: 'Informe a credencial.' });
   if (!db || secret.length < 24) return send(res, 503, { error: 'Configure DATABASE_URL e CENTRAL_TOKEN na Vercel.' });
-  const central = timingSafeEqual(Buffer.from(hash(secret), 'hex'), Buffer.from(hash(bearer), 'hex'));
+  const central = bearer && (equal(secret, bearer) || validSession(bearer));
   try {
+    if (op === 'login' && req.method === 'POST') {
+      if (!adminEmail || adminPassword.length < 12) return send(res, 503, { error: 'Configure CENTRAL_EMAIL e CENTRAL_PASSWORD (mínimo 12 caracteres) na Vercel.' });
+      const body = await readJson(req);
+      const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const password = typeof body?.password === 'string' ? body.password : '';
+      if (!email || email.length > 254 || !password || password.length > 256) return send(res, 400, { error: 'Informe e-mail e senha.' });
+      const ip = String(req.headers['x-vercel-forwarded-for'] || req.socket?.remoteAddress || 'local').slice(0, 100);
+      const scope = 'central:' + hash(ip);
+      if (!await allowLogin(scope)) return send(res, 429, { error: 'Muitas tentativas. Aguarde 15 minutos.' });
+      if (!equal(adminEmail, email) || !equal(adminPassword, password)) return send(res, 401, { error: 'E-mail ou senha inválidos.' });
+      await db.query('DELETE FROM previna_frota.login_limits WHERE scope=$1', [scope]);
+      return send(res, 200, { token: adminSession() });
+    }
+    if (op === 'driverLogin' && req.method === 'POST') {
+      const body = await readJson(req);
+      const vehicle = typeof body?.vehicle === 'string' ? body.vehicle.trim().toUpperCase() : '';
+      const password = typeof body?.password === 'string' ? body.password : '';
+      if (!vehicle || vehicle.length > 120 || !password || password.length > 128) return send(res, 400, { error: 'Informe login e senha do caminhão.' });
+      const { rows: [device] } = await db.query('SELECT vehicle,password_hash,login_nonce FROM previna_frota.devices WHERE vehicle=$1', [vehicle]);
+      if (!device?.password_hash || !device.login_nonce) return send(res, 401, { error: 'Login ou senha do caminhão inválidos.' });
+      const scope = 'vehicle:' + hash(vehicle);
+      if (!await allowLogin(scope)) return send(res, 429, { error: 'Muitas tentativas. Aguarde 15 minutos.' });
+      if (!equal(device.password_hash, await passwordHash(password, device.password_hash.split(':')[0]))) {
+        return send(res, 401, { error: 'Login ou senha do caminhão inválidos.' });
+      }
+      const token = deviceCode(device.login_nonce);
+      await db.query('DELETE FROM previna_frota.login_limits WHERE scope=$1', [scope]);
+      return send(res, 200, { vehicle: device.vehicle, token });
+    }
+    if (op === 'fuel' && req.method === 'POST') {
+      const body = await readJson(req);
+      if (!Number.isInteger(body?.percent) || body.percent < 0 || body.percent > 100) {
+        return send(res, 400, { error: 'Informe combustível entre 0% e 100%.' });
+      }
+      const { rows: [row] } = await db.query(`UPDATE previna_frota.devices
+        SET fuel_percent=$2,fuel_at=now() WHERE token=$1
+        RETURNING fuel_percent AS "fuelPercent",fuel_at AS "fuelAt"`, [hash(bearer),body.percent]);
+      return row ? send(res, 200, row) : send(res, 401, { error: 'Sessão do caminhão inválida.' });
+    }
     if (op === 'assignment' && req.method === 'GET') {
       const { rows: [device] } = await db.query(`
-        SELECT d.vehicle, t.id, t.destination, t.dispatch_nonce, t.route
+        SELECT d.vehicle, d.fuel_percent, t.id, t.destination, t.dispatch_nonce, t.route
         FROM previna_frota.devices d LEFT JOIN previna_frota.trips t
           ON t.vehicle=d.vehicle AND t.ended IS NULL AND t.route IS NOT NULL AND t.dispatch_nonce IS NOT NULL
         WHERE d.token=$1`, [hash(bearer)]);
       if (!device) return send(res, 401, { error: 'Vínculo do celular inválido ou substituído.' });
       return send(res, 200, {
-        vehicle: device.vehicle,
+        vehicle: device.vehicle, fuelPercent: device.fuel_percent,
         trip: device.id === null ? null : {
           id: device.id, destination: device.destination, route: device.route, code: tripCode(device.dispatch_nonce)
         }
@@ -131,7 +200,8 @@ export default async function handler(req, res) {
     if (!central) return send(res, 403, { error: 'Credencial da central inválida.' });
     if (op === 'catalog' && req.method === 'GET') {
       const [vehicles, routes] = await Promise.all([
-        db.query(`SELECT d.vehicle, EXISTS(SELECT 1 FROM previna_frota.trips t
+        db.query(`SELECT d.vehicle,d.fuel_percent AS "fuelPercent",d.fuel_at AS "fuelAt",
+          d.password_hash IS NOT NULL AS "hasLogin", EXISTS(SELECT 1 FROM previna_frota.trips t
           WHERE t.vehicle=d.vehicle AND t.ended IS NULL) AS busy
           FROM previna_frota.devices d ORDER BY vehicle`),
         db.query('SELECT farm_key AS "farmKey", updated_at AS "updatedAt" FROM previna_frota.farm_routes')
@@ -150,9 +220,19 @@ export default async function handler(req, res) {
       const body = await readJson(req);
       const vehicle = typeof body?.vehicle === 'string' ? body.vehicle.trim().toUpperCase() : '';
       if (!vehicle || vehicle.length > 120) return send(res, 400, { error: 'Informe o identificador do canavieiro.' });
+      if (body.password !== undefined) {
+        if (typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 128) {
+          return send(res, 400, { error: 'Use uma senha do caminhão de 8 a 128 caracteres.' });
+        }
+        const nonce = randomBytes(24).toString('hex');
+        await db.query(`INSERT INTO previna_frota.devices(vehicle,token,password_hash,login_nonce) VALUES ($1,$2,$3,$4)
+          ON CONFLICT(vehicle) DO UPDATE SET token=excluded.token,password_hash=excluded.password_hash,login_nonce=excluded.login_nonce`,
+          [vehicle,hash(deviceCode(nonce)),await passwordHash(body.password),nonce]);
+        return send(res, 201, { vehicle });
+      }
       const code = randomBytes(24).toString('base64url');
       await db.query(`INSERT INTO previna_frota.devices(vehicle,token) VALUES ($1,$2)
-        ON CONFLICT(vehicle) DO UPDATE SET token=excluded.token`, [vehicle, hash(code)]);
+        ON CONFLICT(vehicle) DO UPDATE SET token=excluded.token,password_hash=NULL,login_nonce=NULL`, [vehicle, hash(code)]);
       return send(res, 201, { vehicle, code });
     }
     if (op === 'trips' && req.method === 'GET') {

@@ -5,45 +5,60 @@
 <title>Central de frota · Previna-Se Maps</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f1f5f2;color:#152920;font:16px system-ui,sans-serif}
-header{padding:18px 5%;background:#12291f;color:white}h1,h2,p{margin:0 0 12px}main{width:min(1380px,94%);margin:22px auto}
-form,aside,#map{background:white;border:1px solid #cedbd2;border-radius:12px;padding:14px}
+*{box-sizing:border-box}body{margin:0;background:#0d1e15;color:#f2e8d5;font:15px system-ui,sans-serif}
+header{padding:16px max(20px,4vw);background:#12271b;border-bottom:1px solid #304b36;display:flex;align-items:center;gap:12px}
+header img{width:36px;height:36px}header small{color:#a7bcaa}h1{font-size:21px;margin:0}h2{font-size:17px;margin:0 0 12px}
+#logout{margin-left:auto}main{width:min(1440px,94%);margin:16px auto}
+form,aside,#map,.settings{background:#14291d;border:1px solid #35503a;border-radius:12px;padding:14px}
 form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-bottom:12px}label{display:grid;gap:4px;font-size:.9rem}
-input,select,button{font:inherit;border:1px solid #a7bab0;border-radius:7px;padding:8px}button{background:#17523a;color:white;cursor:pointer}
-button.secondary{background:white;color:#17523a}button:disabled{opacity:.55}
-.layout{display:grid;grid-template-columns:minmax(260px,370px) 1fr;gap:14px}
-#map{height:65vh;min-height:360px;padding:0}aside{max-height:65vh;overflow:auto}
-article{border-top:1px solid #d6e0da;padding:12px 0;overflow-wrap:anywhere}article p{font-size:.9rem;margin:5px 0}
-#routeControls{display:flex;gap:12px;align-items:end;flex-wrap:wrap;flex-basis:100%;padding-top:10px;border-top:1px solid #d6e0da}#farmRouteState{margin:0}article button{margin:6px 5px 0 0}output{overflow-wrap:anywhere;display:block;margin-bottom:12px}
-[hidden]{display:none!important}@media(max-width:800px){.layout{display:flex;flex-direction:column}#map{order:-1;height:48vh}}
+#login{display:grid;max-width:390px;margin:8vh auto 16px;padding:22px}
+input,select,button{font:inherit;border:1px solid #59715c;border-radius:7px;padding:8px;color:#f2e8d5;background:#0f2118}
+button{background:#8db673;color:#0d1e15;cursor:pointer;font-weight:600}button.secondary{background:#203e2a;color:#f2e8d5}button:disabled{opacity:.55;cursor:default}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,345px);gap:14px;margin-bottom:16px}
+#map{height:64vh;min-height:350px;padding:0;background:#14291d}aside{max-height:64vh;overflow:auto}
+article{border-top:1px solid #35503a;padding:12px 0;overflow-wrap:anywhere}
+article p,#cycleSummary{color:#c1d0be;font-size:.9rem;margin:5px 0}
+article p.low-fuel{color:#ffd28c;font-weight:700}article button{margin:6px 5px 0 0}
+output{overflow-wrap:anywhere;display:block;margin-bottom:12px;color:#e0b86d}output:empty{display:none}
+#routeControls{display:flex;gap:12px;align-items:end;flex-wrap:wrap;flex-basis:100%;padding-top:10px;border-top:1px solid #35503a}#farmRouteState{margin:0}
+.settings{margin-top:12px}.settings summary{cursor:pointer;font-weight:700}.settings form{margin:12px 0 0}
+[hidden]{display:none!important}@media(max-width:800px){.layout{display:flex;flex-direction:column}#map{height:50vh}aside{max-height:45vh}}
 </style>
-<header><h1>Central de frota</h1>Previna-Se Maps</header>
+<header><img src="/icons/icon-192.png" alt=""><div><h1>Central de Frota</h1><small>Previna-Se Maps</small></div><button id="logout" class="secondary" hidden>Sair</button></header>
 <main>
-<form id="login"><label>Credencial da central<input id="token" type="password" required></label><button>Acessar</button></form>
-<form id="pairDevice" hidden>
-<label>Canavieiro para vincular<input name="vehicle" maxlength="120" required placeholder="Ex.: 260310"></label>
-<button type="submit" class="secondary">Gerar código de vínculo</button>
-</form>
-<output id="pairCode" aria-live="polite"></output>
-<form id="newTrip" hidden>
-<label>Buscar fazenda<input id="farmSearch" type="search" placeholder="Nome ou número"></label>
-<label>Fazenda<select id="farmChoice" required></select></label>
-<label>Área<select id="farmArea" name="farmKey" required></select></label>
-<label>Caminhão vinculado<select id="truckChoice" name="vehicle" required></select></label>
-<label>Motorista<input name="driver" maxlength="120" required></label>
-<button id="dispatchTrip" disabled>Enviar rota ao caminhão</button>
-<div id="routeControls">
-  <label>Rotograma GPX da área<input id="tripGpx" type="file" accept=".gpx"></label>
-  <button type="button" class="secondary" id="saveFarmRoute" disabled>Salvar rotograma da área</button>
-  <p id="farmRouteState" role="status"></p>
-</div>
+<form id="login">
+  <label>E-mail<input id="email" type="email" autocomplete="username" required></label>
+  <label>Senha<input id="password" type="password" autocomplete="current-password" required></label>
+  <button>Entrar</button>
 </form>
 <output id="status" role="status"></output>
-<output id="code" aria-live="polite"></output>
 <div id="operations" class="layout" hidden>
-<aside><h2>Viagens</h2><p id="cycleSummary"></p><div id="trips"></div></aside>
-<div id="map" aria-label="Mapa da frota"></div>
+  <div id="map" aria-label="Mapa da frota"></div>
+  <aside><h2>Frota e viagens</h2><p id="fleetSummary"></p><p id="cycleSummary"></p><div id="trips"></div></aside>
 </div>
+<form id="newTrip" hidden>
+  <label>Buscar fazenda<input id="farmSearch" type="search" placeholder="Nome ou número"></label>
+  <label>Fazenda<select id="farmChoice" required></select></label>
+  <label>Área<select id="farmArea" name="farmKey" required></select></label>
+  <label>Caminhão<select id="truckChoice" name="vehicle" required></select></label>
+  <label>Motorista<input name="driver" maxlength="120" required></label>
+  <button id="dispatchTrip" disabled>Enviar rota ao caminhão</button>
+  <div id="routeControls">
+    <label>Rotograma GPX da área<input id="tripGpx" type="file" accept=".gpx"></label>
+    <button type="button" class="secondary" id="saveFarmRoute" disabled>Salvar rotograma da área</button>
+    <p id="farmRouteState" role="status"></p>
+  </div>
+</form>
+<output id="code" aria-live="polite"></output>
+<details id="vehicleSettings" class="settings" hidden>
+  <summary>Cadastrar caminhão ou alterar senha</summary>
+  <form id="pairDevice">
+    <label>Login do caminhão<input name="vehicle" maxlength="120" required placeholder="Ex.: 260310"></label>
+    <label>Senha do caminhão<input type="password" name="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+    <button type="submit">Salvar acesso do caminhão</button>
+  </form>
+  <output id="pairCode" aria-live="polite"></output>
+</details>
 </main>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script defer src="/fazendas.js"></script>

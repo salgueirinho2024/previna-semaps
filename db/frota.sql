@@ -13,6 +13,13 @@ CREATE TABLE IF NOT EXISTS previna_frota.devices (
   vehicle text PRIMARY KEY,
   token text NOT NULL UNIQUE
 );
+ALTER TABLE previna_frota.devices ADD COLUMN IF NOT EXISTS password_hash text;
+ALTER TABLE previna_frota.devices ADD COLUMN IF NOT EXISTS login_nonce text;
+ALTER TABLE previna_frota.devices ADD COLUMN IF NOT EXISTS fuel_percent smallint CHECK (fuel_percent BETWEEN 0 AND 100);
+ALTER TABLE previna_frota.devices ADD COLUMN IF NOT EXISTS fuel_at timestamptz;
+CREATE TABLE IF NOT EXISTS previna_frota.login_limits (
+  scope text PRIMARY KEY, attempts integer NOT NULL, reset_at timestamptz NOT NULL
+);
 CREATE UNIQUE INDEX IF NOT EXISTS current_vehicle ON previna_frota.trips(vehicle) WHERE ended IS NULL;
 CREATE TABLE IF NOT EXISTS previna_frota.points (
   trip integer NOT NULL REFERENCES previna_frota.trips(id), id uuid NOT NULL,

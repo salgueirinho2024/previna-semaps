@@ -241,6 +241,7 @@ public final class TrackingService extends Service implements LocationListener {
         }
         tripInfo = received;
         refreshNextStage(db);
+        if (nextStage == 0 && !stopped) recordStage(0);
     }
 
     private void rememberStage(SQLiteDatabase db, String stage) {

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'self' 'unsafe-inline' file:; img-src https://*.tile.openstreetmap.org data:">
+<title>Trajeto atribuído</title>
+<link rel="stylesheet" href="leaflet.css">
+<style>
+html,body,#map{width:100%;height:100%;margin:0;background:#14291d}
+#center{position:absolute;bottom:24px;right:8px;z-index:1000;padding:9px 12px;border:0;border-radius:6px;background:#fff;color:#263b2c;font:600 14px system-ui}
+</style>
+<div id="map" aria-label="Trajeto planejado"></div>
+<button id="center" type="button" hidden>Minha posição</button>
+<script src="leaflet.js"></script>
+<script>
+const map = L.map('map').setView([-20.0871,-46.0399], 12);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom:19, attribution:'&copy; OpenStreetMap contributors'
+}).addTo(map);
+const planned = L.featureGroup().addTo(map);
+const center = document.getElementById('center');
+let gps, follow = true;
+map.on('dragstart', () => { follow = false; });
+center.addEventListener('click', () => {
+  follow = true;
+  if (gps) map.setView(gps.getLatLng(), Math.max(map.getZoom(), 16));
+});
+function showRoute(encoded) {
+  const route = JSON.parse(decodeURIComponent(escape(atob(encoded))));
+  planned.clearLayers();
+  L.polyline(route.lines, {color:'#2267fa',weight:6}).addTo(planned);
+  for (const hazard of route.hazards) {
+    const label = document.createElement('span');
+    label.textContent = hazard.name;
+    L.circleMarker(hazard.coords,{color:'#a65c00',fillColor:'#ffae43',fillOpacity:1,radius:6})
+      .bindTooltip(label).addTo(planned);
+  }
+  const bounds=planned.getBounds();
+  if (bounds.isValid()) {
+    map.invalidateSize();
+    map.fitBounds(bounds,{maxZoom:17,padding:[24,24]});
+  }
+}
+function showFix(lat,lng) {
+  if (lat === null) {
+    if (gps) gps.remove();
+    gps = null;
+    center.hidden = true;
+    return;
+  }
+  center.hidden = false;
+  const coords=[lat,lng];
+  const first = !gps;
+  if (first) gps = L.circleMarker(coords,{radius:8,color:'#fff',fillColor:'#176bdd',fillOpacity:1}).addTo(map);
+  else gps.setLatLng(coords);
+  if (follow && first) map.setView(coords,Math.max(map.getZoom(),16));
+  else if (follow) map.panTo(coords,{animate:false});
+}
+</script>
+</html>
