@@ -327,6 +327,7 @@
     .brand-text .t1{ font-size: 14px; }
   }
 </style>
+<link rel="stylesheet" href="./rotograma.css">
 </head>
 <body>
 
@@ -375,10 +376,11 @@
   </div>
   <div class="info-name" id="infoName">—</div>
   <div class="plot-list" id="plotList"></div>
+  <button class="btn btn-ghost" id="openRotograma" type="button">Rotograma da área</button>
   <div class="action-row">
     <a class="btn btn-primary" id="routeBtn" href="#" target="_blank" rel="noopener">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
-      Traçar rota
+      Abrir Google Maps
     </a>
     <button class="btn btn-ghost" id="copyBtn">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -386,6 +388,23 @@
     </button>
   </div>
 </div>
+
+<dialog id="routeSetup" aria-labelledby="routeTitle">
+  <div class="route-heading"><h2 id="routeTitle">Rotograma</h2><button type="button" id="closeRouteSetup" aria-label="Fechar">✕</button></div>
+  <p id="routeFarm"></p>
+  <p id="routeDetails"></p>
+  <label for="routeFile">Trajeto com pontos de atenção (.gpx)</label>
+  <input type="file" id="routeFile" accept=".gpx" aria-describedby="routeFeedback">
+  <p id="routeFeedback" role="status"></p>
+  <button type="button" id="startRoute" class="btn btn-primary">Acompanhar com GPS</button>
+  <button type="button" id="previewRoute" class="btn btn-ghost">Ver trajeto no mapa</button>
+</dialog>
+<section id="routeMonitor" hidden aria-label="Acompanhamento do trajeto">
+  <strong id="monitorFarm"></strong>
+  <p id="monitorState" role="status"></p>
+  <p id="monitorAlert" role="alert"></p>
+  <button type="button" id="stopRoute" class="btn btn-ghost">Fechar trajeto</button>
+</section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
@@ -704,5 +723,6 @@ if ('serviceWorker' in navigator) {
   });
 }
 </script>
+<script src="./rotograma.js"></script>
 </body>
 </html>

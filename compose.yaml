@@ -1,0 +1,26 @@
+services:
+  central:
+    build: .
+    environment:
+      CENTRAL_TOKEN: ${CENTRAL_TOKEN:?Defina CENTRAL_TOKEN}
+    volumes:
+      - dados_frota:/data
+    restart: unless-stopped
+  https:
+    image: caddy:2
+    environment:
+      CENTRAL_DOMAIN: ${CENTRAL_DOMAIN:?Defina CENTRAL_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificados:/data
+      - config_caddy:/config
+    restart: unless-stopped
+    depends_on:
+      - central
+volumes:
+  dados_frota:
+  certificados:
+  config_caddy:

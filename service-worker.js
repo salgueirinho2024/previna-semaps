@@ -14,13 +14,15 @@
  *    Área nova exige conexão na primeira vez que é aberta.
  */
 
-const APP_SHELL_CACHE = 'previna-se-shell-v1';
+const APP_SHELL_CACHE = 'previna-se-shell-v2';
 const TILE_CACHE = 'previna-se-tiles-v1';
 
 const APP_SHELL_URLS = [
   './',
   './index.html',
   './manifest.json',
+  './rotograma.js',
+  './rotograma.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css',
@@ -60,7 +62,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== APP_SHELL_CACHE && key !== TILE_CACHE)
+          .filter((key) => key.startsWith('previna-se-shell-') && key !== APP_SHELL_CACHE)
           .map((key) => caches.delete(key))
       )
     ).then(() => self.clients.claim())

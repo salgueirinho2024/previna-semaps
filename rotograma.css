@@ -1,0 +1,28 @@
+#openRotograma { width: 100%; margin: 8px 0 12px; }
+#routeSetup, #routeMonitor {
+  background: #13241f;
+  color: #f4f2ea;
+  border: 1px solid #517167;
+  border-radius: 16px;
+  padding: 16px;
+  box-shadow: 0 10px 30px #0006;
+}
+#routeSetup { width: min(440px, calc(100% - 32px)); margin: auto; }
+#routeSetup::backdrop { background: #06130f99; }
+.route-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.route-heading h2 { margin: 0; font-size: 1.25rem; }
+#closeRouteSetup { border: 0; padding: 8px; color: inherit; background: transparent; cursor: pointer; }
+#routeSetup input { display: block; max-width: 100%; margin-top: 8px; }
+#routeSetup p, #routeMonitor p { margin: 8px 0; }
+#routeSetup .btn { margin: 4px 0; }
+#routeSetup button:disabled { opacity: .45; cursor: default; }
+#routeMonitor {
+  position: fixed;
+  z-index: 1000;
+  left: 50%;
+  bottom: max(30px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(410px, calc(100% - 114px));
+}
+#monitorAlert { color: #ffdb8d; font-weight: 700; }
+#monitorAlert:empty { display: none; }
