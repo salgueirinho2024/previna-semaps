@@ -4,6 +4,10 @@
   "outputDirectory": "public",
   "rewrites": [
     { "source": "/central", "destination": "/central.html" },
+    { "source": "/api/catalog", "destination": "/api/frota?op=catalog" },
+    { "source": "/api/farm-routes", "destination": "/api/frota?op=farmRoutes" },
+    { "source": "/api/devices", "destination": "/api/frota?op=devices" },
+    { "source": "/api/driver/assignment", "destination": "/api/frota?op=assignment" },
     { "source": "/api/trips", "destination": "/api/frota?op=trips" },
     { "source": "/api/driver/trip", "destination": "/api/frota?op=driver" },
     { "source": "/api/gps", "destination": "/api/frota?op=gps" },

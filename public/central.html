@@ -9,23 +9,34 @@
 header{padding:18px 5%;background:#12291f;color:white}h1,h2,p{margin:0 0 12px}main{width:min(1380px,94%);margin:22px auto}
 form,aside,#map{background:white;border:1px solid #cedbd2;border-radius:12px;padding:14px}
 form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-bottom:12px}label{display:grid;gap:4px;font-size:.9rem}
-input,button{font:inherit;border:1px solid #a7bab0;border-radius:7px;padding:8px}button{background:#17523a;color:white;cursor:pointer}
+input,select,button{font:inherit;border:1px solid #a7bab0;border-radius:7px;padding:8px}button{background:#17523a;color:white;cursor:pointer}
 button.secondary{background:white;color:#17523a}button:disabled{opacity:.55}
 .layout{display:grid;grid-template-columns:minmax(260px,370px) 1fr;gap:14px}
 #map{height:65vh;min-height:360px;padding:0}aside{max-height:65vh;overflow:auto}
 article{border-top:1px solid #d6e0da;padding:12px 0;overflow-wrap:anywhere}article p{font-size:.9rem;margin:5px 0}
-article button{margin:6px 5px 0 0}output{overflow-wrap:anywhere;display:block;margin-bottom:12px}
+#routeControls{display:flex;gap:12px;align-items:end;flex-wrap:wrap;flex-basis:100%;padding-top:10px;border-top:1px solid #d6e0da}#farmRouteState{margin:0}article button{margin:6px 5px 0 0}output{overflow-wrap:anywhere;display:block;margin-bottom:12px}
 [hidden]{display:none!important}@media(max-width:800px){.layout{display:flex;flex-direction:column}#map{order:-1;height:48vh}}
 </style>
 <header><h1>Central de frota</h1>Previna-Se Maps</header>
 <main>
 <form id="login"><label>Credencial da central<input id="token" type="password" required></label><button>Acessar</button></form>
+<form id="pairDevice" hidden>
+<label>Canavieiro para vincular<input name="vehicle" maxlength="120" required placeholder="Ex.: 260310"></label>
+<button type="submit" class="secondary">Gerar código de vínculo</button>
+</form>
+<output id="pairCode" aria-live="polite"></output>
 <form id="newTrip" hidden>
-<label>Veículo<input name="vehicle" maxlength="120" required></label>
+<label>Buscar fazenda<input id="farmSearch" type="search" placeholder="Nome ou número"></label>
+<label>Fazenda<select id="farmChoice" required></select></label>
+<label>Área<select id="farmArea" name="farmKey" required></select></label>
+<label>Caminhão vinculado<select id="truckChoice" name="vehicle" required></select></label>
 <label>Motorista<input name="driver" maxlength="120" required></label>
-<label>Destino ou frente<input name="destination" maxlength="120" required></label>
-<label>Rotograma GPX<input id="tripGpx" type="file" accept=".gpx"></label>
-<button>Abrir viagem</button>
+<button id="dispatchTrip" disabled>Enviar rota ao caminhão</button>
+<div id="routeControls">
+  <label>Rotograma GPX da área<input id="tripGpx" type="file" accept=".gpx"></label>
+  <button type="button" class="secondary" id="saveFarmRoute" disabled>Salvar rotograma da área</button>
+  <p id="farmRouteState" role="status"></p>
+</div>
 </form>
 <output id="status" role="status"></output>
 <output id="code" aria-live="polite"></output>
@@ -35,5 +46,6 @@ article button{margin:6px 5px 0 0}output{overflow-wrap:anywhere;display:block;ma
 </div>
 </main>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script defer src="/fazendas.js"></script>
 <script defer src="/central.js"></script>
 </html>

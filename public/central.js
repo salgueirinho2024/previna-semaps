@@ -1,5 +1,85 @@
 const el = id => document.getElementById(id);
+const farms = new Map();
+for (const area of globalThis.PREVINA_FAZENDAS) {
+  if (!farms.has(area.codigo)) farms.set(area.codigo, []);
+  farms.get(area.codigo).push(area);
+}
+const areaKey = area => [area.codigo, area.lat, area.lng].join(':');
+const normalize = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+let farmRoutes = new Set();
+let farmMarker;
+let savingRoute = false;
+let dispatching = false;
+
+function setOptions(select, prompt, options) {
+  const previous = select.value;
+  select.replaceChildren(new Option(prompt, ''), ...options);
+  if (options.some(option => option.value === previous && !option.disabled)) select.value = previous;
+}
+function updateButtons() {
+  const key = el('farmArea').value;
+  const truck = el('truckChoice').value;
+  el('dispatchTrip').disabled = dispatching || savingRoute || !key || !truck || !farmRoutes.has(key);
+  el('saveFarmRoute').disabled = savingRoute || dispatching || !key || !el('tripGpx').files.length;
+  el('farmRouteState').textContent = !key ? 'Selecione a área no cadastro do mapa.'
+    : farmRoutes.has(key) ? 'Rotograma cadastrado. Você já pode enviar a rota.'
+    : 'Cadastre o GPX da área uma vez para poder enviar a rota.';
+}
+function updateFarmMarker(zoom) {
+  if (!map) return;
+  if (farmMarker) {
+    map.removeLayer(farmMarker);
+    farmMarker = undefined;
+  }
+  const group = farms.get(el('farmChoice').value);
+  const area = group?.find(entry => areaKey(entry) === el('farmArea').value);
+  if (!area) return;
+  const label = document.createElement('span');
+  label.textContent = area.codigo + ' · ' + area.nome;
+  farmMarker = L.circleMarker([area.lat, area.lng], { color: '#2267b3', radius: 8 })
+    .bindTooltip(label).addTo(map);
+  if (zoom) {
+    map.setView([area.lat, area.lng], 15);
+    farmMarker.openTooltip();
+  }
+}
+function updateAreas(zoom) {
+  const group = farms.get(el('farmChoice').value) || [];
+  setOptions(el('farmArea'), 'Escolha a área', group.map((area, i) =>
+    new Option(`${area.quadricula ? 'Quadrícula ' + area.quadricula : 'Área ' + (i + 1)} · ${area.lat.toFixed(5)}, ${area.lng.toFixed(5)}`, areaKey(area))));
+  if (group.length === 1) el('farmArea').value = areaKey(group[0]);
+  el('tripGpx').value = '';
+  updateFarmMarker(zoom);
+  updateButtons();
+}
+function updateFarms() {
+  const query = normalize(el('farmSearch').value);
+  const options = [...farms].flatMap(([code, [area]]) =>
+    normalize(code + ' ' + area.nome).includes(query) ? [new Option(code + ' · ' + area.nome, code)] : []);
+  setOptions(el('farmChoice'), 'Escolha a fazenda', options);
+  if (query && options.length === 1) el('farmChoice').value = options[0].value;
+  updateAreas(Boolean(query));
+}
+function updateCatalog(catalog) {
+  farmRoutes = new Set(catalog.routes.map(route => route.farmKey));
+  setOptions(el('truckChoice'), 'Escolha o caminhão', catalog.vehicles.map(truck => {
+    const option = new Option(truck.vehicle + (truck.busy ? ' · em viagem' : ''), truck.vehicle);
+    option.disabled = truck.busy;
+    return option;
+  }));
+  updateButtons();
+}
 let token, map, markers, trail, planned, timer, selectedTrip;
+updateFarms();
+el('farmSearch').addEventListener('input', updateFarms);
+el('farmChoice').addEventListener('change', () => updateAreas(true));
+el('farmArea').addEventListener('change', () => {
+  el('tripGpx').value = '';
+  updateFarmMarker(true);
+  updateButtons();
+});
+el('tripGpx').addEventListener('change', updateButtons);
+el('truckChoice').addEventListener('change', updateButtons);
 let refreshing = false;
   function readCoordinate(point) {
     const lat = point.getAttribute('lat');
@@ -102,9 +182,11 @@ async function refresh() {
   if (refreshing) return;
   refreshing = true;
   try {
-    const records = await api('trips');
+    const [records, catalog] = await Promise.all([api('trips'), api('catalog')]);
+    updateCatalog(catalog);
     el('operations').hidden = false;
     el('newTrip').hidden = false;
+    el('pairDevice').hidden = false;
     if (!map && window.L) {
       map = L.map('map').setView([-20.0871, -46.0399], 11);
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -113,6 +195,7 @@ async function refresh() {
       markers = L.layerGroup().addTo(map);
       planned = L.featureGroup().addTo(map);
       trail = L.polyline([], { color: '#17523a', weight: 5 }).addTo(map);
+      updateFarmMarker(false);
     }
     el('status').textContent = map ? 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR') : 'Mapa indisponível. A lista de viagens continua disponível.';
     markers?.clearLayers();
@@ -188,21 +271,47 @@ el('login').addEventListener('submit', async event => {
     timer = setInterval(() => refresh().catch(showError), 10000);
   } catch (error) { showError(error); }
 });
+el('saveFarmRoute').addEventListener('click', async () => {
+  const farmKey = el('farmArea').value;
+  const file = el('tripGpx').files[0];
+  if (!farmKey || !file || savingRoute || dispatching) return;
+  if (farmRoutes.has(farmKey) && !confirm('Substituir a rota cadastrada para futuras viagens desta área?')) return;
+  savingRoute = true;
+  updateButtons();
+  try {
+    if (file.size > 5000000) throw new Error('O GPX pode ter até 5 MB.');
+    await api('farm-routes', { farmKey, route: parseGpx(await file.text()) });
+    farmRoutes.add(farmKey);
+    if (el('farmArea').value === farmKey) el('tripGpx').value = '';
+    el('code').textContent = 'Rotograma salvo para a área selecionada.';
+  } catch (error) { showError(error); }
+  finally { savingRoute = false; updateButtons(); }
+});
+
 el('newTrip').addEventListener('submit', async event => {
   event.preventDefault();
-  const submit = el('newTrip').querySelector('button');
-  submit.disabled = true;
+  if (dispatching || savingRoute) return;
+  dispatching = true;
+  updateButtons();
   try {
     const data = Object.fromEntries(new FormData(event.target));
-    const gpx = el('tripGpx').files[0];
-    if (gpx) {
-      if (gpx.size > 5000000) throw new Error('O GPX pode ter até 5 MB.');
-      data.route = parseGpx(await gpx.text());
-    }
     const result = await api('trips', data);
-    el('code').textContent = 'Código para o motorista: ' + result.code;
-    event.target.reset();
+    el('code').textContent = 'Rota enviada ao caminhão ' + result.vehicle + ' · ' + result.destination;
     await refresh();
+  } catch (error) { showError(error); }
+  finally { dispatching = false; updateButtons(); }
+});
+
+el('pairDevice').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!confirm('Gerar um código substitui o vínculo anterior deste veículo. Continuar?')) return;
+  const submit = event.target.querySelector('button');
+  submit.disabled = true;
+  try {
+    const pair = await api('devices', Object.fromEntries(new FormData(event.target)));
+    updateCatalog(await api('catalog'));
+    el('pairCode').textContent = 'Código de vínculo para ' + pair.vehicle + ': ' + pair.code;
+    event.target.reset();
   } catch (error) { showError(error); }
   finally { submit.disabled = false; }
 });

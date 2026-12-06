@@ -14,13 +14,14 @@
  *    Área nova exige conexão na primeira vez que é aberta.
  */
 
-const APP_SHELL_CACHE = 'previna-se-shell-v3';
+const APP_SHELL_CACHE = 'previna-se-shell-v4';
 const TILE_CACHE = 'previna-se-tiles-v1';
 
 const APP_SHELL_URLS = [
   './',
   './index.html',
   './manifest.json',
+  './fazendas.js',
   './rotograma.js',
   './rotograma.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css',

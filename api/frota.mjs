@@ -1,8 +1,13 @@
-import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
+import { randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
+import '../public/fazendas.js';
+
+const farmKey = farm => [farm.codigo, farm.lat, farm.lng].join(':');
+const farmCatalog = new Map(globalThis.PREVINA_FAZENDAS.map(farm => [farmKey(farm), farm]));
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const secret = process.env.CENTRAL_TOKEN || '';
+const tripCode = nonce => createHmac('sha256', secret).update('dispatch:' + nonce).digest().subarray(0, 24).toString('base64url');
 const db = process.env.DATABASE_URL ? new pg.Pool({
   connectionString: process.env.DATABASE_URL,
   max: 4,
@@ -98,6 +103,20 @@ export default async function handler(req, res) {
   if (!db || secret.length < 24) return send(res, 503, { error: 'Configure DATABASE_URL e CENTRAL_TOKEN na Vercel.' });
   const central = timingSafeEqual(Buffer.from(hash(secret), 'hex'), Buffer.from(hash(bearer), 'hex'));
   try {
+    if (op === 'assignment' && req.method === 'GET') {
+      const { rows: [device] } = await db.query(`
+        SELECT d.vehicle, t.id, t.destination, t.dispatch_nonce, t.route
+        FROM previna_frota.devices d LEFT JOIN previna_frota.trips t
+          ON t.vehicle=d.vehicle AND t.ended IS NULL AND t.route IS NOT NULL AND t.dispatch_nonce IS NOT NULL
+        WHERE d.token=$1`, [hash(bearer)]);
+      if (!device) return send(res, 401, { error: 'Vínculo do celular inválido ou substituído.' });
+      return send(res, 200, {
+        vehicle: device.vehicle,
+        trip: device.id === null ? null : {
+          id: device.id, destination: device.destination, route: device.route, code: tripCode(device.dispatch_nonce)
+        }
+      });
+    }
     if (op === 'driver' && req.method === 'GET') {
       const { rows: [trip] } = await db.query(`SELECT t.id,t.vehicle,t.driver,t.destination,t.ended,t.route,${eventList}
         FROM previna_frota.trips t WHERE t.token=$1`, [hash(bearer)]);
@@ -110,6 +129,32 @@ export default async function handler(req, res) {
       return send(res, status, body);
     }
     if (!central) return send(res, 403, { error: 'Credencial da central inválida.' });
+    if (op === 'catalog' && req.method === 'GET') {
+      const [vehicles, routes] = await Promise.all([
+        db.query(`SELECT d.vehicle, EXISTS(SELECT 1 FROM previna_frota.trips t
+          WHERE t.vehicle=d.vehicle AND t.ended IS NULL) AS busy
+          FROM previna_frota.devices d ORDER BY vehicle`),
+        db.query('SELECT farm_key AS "farmKey", updated_at AS "updatedAt" FROM previna_frota.farm_routes')
+      ]);
+      return send(res, 200, { vehicles: vehicles.rows, routes: routes.rows });
+    }
+    if (op === 'farmRoutes' && req.method === 'POST') {
+      const body = await readJson(req);
+      if (!farmCatalog.has(body?.farmKey)) return send(res, 400, { error: 'Selecione uma área cadastrada.' });
+      if (!validRoute(body.route)) return send(res, 422, { error: 'Rotograma inválido ou acima do limite.' });
+      await db.query(`INSERT INTO previna_frota.farm_routes(farm_key,route) VALUES ($1,$2)
+        ON CONFLICT(farm_key) DO UPDATE SET route=excluded.route,updated_at=now()`, [body.farmKey, body.route]);
+      return send(res, 200, { farmKey: body.farmKey });
+    }
+    if (op === 'devices' && req.method === 'POST') {
+      const body = await readJson(req);
+      const vehicle = typeof body?.vehicle === 'string' ? body.vehicle.trim().toUpperCase() : '';
+      if (!vehicle || vehicle.length > 120) return send(res, 400, { error: 'Informe o identificador do canavieiro.' });
+      const code = randomBytes(24).toString('base64url');
+      await db.query(`INSERT INTO previna_frota.devices(vehicle,token) VALUES ($1,$2)
+        ON CONFLICT(vehicle) DO UPDATE SET token=excluded.token`, [vehicle, hash(code)]);
+      return send(res, 201, { vehicle, code });
+    }
     if (op === 'trips' && req.method === 'GET') {
       const { rows } = await db.query(`SELECT t.id,t.vehicle,t.driver,t.destination,t.started,t.ended,
         t.route IS NOT NULL AS "hasRoute",p.lat,p.lng,p.at,p.speed,p.accuracy,${eventList}
@@ -121,13 +166,34 @@ export default async function handler(req, res) {
     }
     if (op === 'trips' && req.method === 'POST') {
       const body = await readJson(req);
+      if (body?.farmKey !== undefined) {
+        const farm = farmCatalog.get(body.farmKey);
+        const vehicle = typeof body.vehicle === 'string' ? body.vehicle.trim().toUpperCase() : '';
+        const driver = typeof body.driver === 'string' ? body.driver.trim() : '';
+        if (!farm || !vehicle || vehicle.length > 120 || !driver || driver.length > 120) {
+          return send(res, 400, { error: 'Selecione a área e o caminhão e informe o motorista.' });
+        }
+        const destination = [farm.codigo + ' · ' + farm.nome, farm.quadricula && 'Quadrícula ' + farm.quadricula,
+          farm.lat.toFixed(5) + ', ' + farm.lng.toFixed(5)].filter(Boolean).join(' · ');
+        const nonce = randomBytes(24).toString('hex');
+        const code = tripCode(nonce);
+        const { rows: [trip] } = await db.query(`INSERT INTO previna_frota.trips
+          (vehicle,driver,destination,token,started,route,dispatch_nonce,farm_key)
+          SELECT d.vehicle,$2,$3,$4,$5,r.route,$6,r.farm_key
+          FROM previna_frota.devices d CROSS JOIN previna_frota.farm_routes r
+          WHERE d.vehicle=$1 AND r.farm_key=$7 RETURNING id`,
+        [vehicle, driver, destination, hash(code), Date.now(), nonce, body.farmKey]);
+        if (!trip) return send(res, 422, { error: 'Vincule o caminhão e cadastre o rotograma da área antes de enviar.' });
+        return send(res, 201, { id: trip.id, vehicle, destination });
+      }
       const fields = ['vehicle','driver','destination'].map(key => typeof body?.[key] === 'string' ? body[key].trim() : '');
       if (fields.some(value => !value || value.length > 120)) return send(res, 400, { error: 'Preencha veículo, motorista e destino.' });
       if (body.route != null && !validRoute(body.route)) return send(res, 422, { error: 'Rotograma inválido ou acima do limite.' });
       const [vehicle, driver, destination] = fields;
-      const code = randomBytes(24).toString('base64url');
-      const { rows: [row] } = await db.query(`INSERT INTO previna_frota.trips(vehicle,driver,destination,token,started,route)
-        VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, [vehicle.toUpperCase(),driver,destination,hash(code),Date.now(),body.route ?? null]);
+      const nonce = randomBytes(24).toString('hex');
+      const code = tripCode(nonce);
+      const { rows: [row] } = await db.query(`INSERT INTO previna_frota.trips(vehicle,driver,destination,token,started,route,dispatch_nonce)
+        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [vehicle.toUpperCase(),driver,destination,hash(code),Date.now(),body.route ?? null,nonce]);
       return send(res, 201, { id: row.id, code });
     }
     if (Number.isInteger(id) && id > 0 && id <= 2147483647) {
@@ -151,6 +217,7 @@ export default async function handler(req, res) {
     if (error instanceof SyntaxError) return send(res, 400, { error: 'Dados inválidos.' });
     if (error.code === '42P01') return send(res, 503, { error: 'Execute db/frota.sql no banco configurado.' });
     console.error('Falha na central:', error.code || error.name);
+    if (error.code === '28P01') return send(res, 503, { error: 'O banco recusou a credencial. Confira DATABASE_URL no deploy de produção.' });
     return send(res, error.status || 500, { error: error.status ? error.message : 'Falha no servidor da central.' });
   }
 }

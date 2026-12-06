@@ -8,6 +8,11 @@ CREATE TABLE IF NOT EXISTS previna_frota.trips (
   ended double precision,
   route jsonb
 );
+ALTER TABLE previna_frota.trips ADD COLUMN IF NOT EXISTS dispatch_nonce text;
+CREATE TABLE IF NOT EXISTS previna_frota.devices (
+  vehicle text PRIMARY KEY,
+  token text NOT NULL UNIQUE
+);
 CREATE UNIQUE INDEX IF NOT EXISTS current_vehicle ON previna_frota.trips(vehicle) WHERE ended IS NULL;
 CREATE TABLE IF NOT EXISTS previna_frota.points (
   trip integer NOT NULL REFERENCES previna_frota.trips(id), id uuid NOT NULL,
@@ -21,4 +26,10 @@ CREATE TABLE IF NOT EXISTS previna_frota.events (
   stage text NOT NULL, at double precision NOT NULL,
   PRIMARY KEY (trip,stage)
 );
+CREATE TABLE IF NOT EXISTS previna_frota.farm_routes (
+  farm_key text PRIMARY KEY,
+  route jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE previna_frota.trips ADD COLUMN IF NOT EXISTS farm_key text;
 COMMIT;
